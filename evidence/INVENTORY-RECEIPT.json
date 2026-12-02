@@ -1,0 +1,11 @@
+{
+  "application": "make-image",
+  "repository": "jussray/make-image",
+  "commitSHA": "ec56aca29143dcf2e39907b7e5e82227f688a464",
+  "criterion": "Ecosystem onboarding inventory: repository inventoried at an exact head with root structure and component presence read from the portfolio audit matrix; staged export set generated from the house skill sources.",
+  "observedAt": "2026-12-02T11:36:24Z",
+  "evidenceHash": "f5b7b59be76bc22f25f5c8655f6c6c2c7ab699b66c1ef4c87082723fe43301a0",
+  "evidenceSource": "Portfolio audit lane matrix (lanes/remaining2.json) \u2014 GitHub connector readbacks at the named head; exact payload preserved in coverage/matrix-snapshot.json",
+  "status": "VERIFIED",
+  "authorizationGranted": false
+}
