@@ -13,10 +13,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import random
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, UnidentifiedImageError
@@ -157,10 +159,23 @@ def render(output: Path, receipt: Path, *, title: str, subtitle: str, width: int
         "output":{"path":str(output),"sha256":hashlib.sha256(data).hexdigest(),"pixel_sha256":pixel_sha256,"bytes":len(data),"full_decode":True,"ai_inference_verified":False,"width":width,"height":height,"format":"PNG"},
         "limitations":["Does not invoke an external image-generation model","No identity/rights checks for user-supplied reference","No publishing or external upload"],
     }
-    with output.open('xb') as dst:
-        dst.write(data)
-    with receipt.open('x',encoding='utf-8') as dst:
-        dst.write(json.dumps(proof,indent=2,sort_keys=True)+'\n')
+    receipt_text = json.dumps(proof, indent=2, sort_keys=True) + '\n'
+    with TemporaryDirectory(dir=output.parent) as media_dir, TemporaryDirectory(dir=receipt.parent) as receipt_dir:
+        staged_output = Path(media_dir) / output.name
+        staged_receipt = Path(receipt_dir) / receipt.name
+        staged_output.write_bytes(data)
+        staged_receipt.write_text(receipt_text, encoding='utf-8')
+        # Exclusive links publish fully written files without replacing a concurrent export.
+        os.link(staged_output, output)
+        try:
+            os.link(staged_receipt, receipt)
+        except OSError:
+            try:
+                if os.path.samestat(output.lstat(), staged_output.stat()):
+                    output.unlink()
+            except FileNotFoundError:
+                pass
+            raise
     return proof
 
 

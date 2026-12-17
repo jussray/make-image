@@ -28,6 +28,44 @@ class ImageProductionTest(unittest.TestCase):
             self.assertFalse(json.loads(receipt.read_text())['continuity_cookie']['publish_authority'])
             with self.assertRaises(ImageFlowError):render(png,receipt,title='Other',subtitle='Other',width=640,height=360)
 
+    def test_receipt_serialization_failure_leaves_no_export(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as work:
+            png, receipt = Path(work)/'image.png', Path(work)/'receipt.json'
+            from demo import json
+            dumps = json.dumps
+
+            def serialize(value, **kwargs):
+                if value.get('state') == 'VERIFIED_LOCAL_RENDER':
+                    raise OSError('receipt encoding failed')
+                return dumps(value, **kwargs)
+
+            with patch('demo.json.dumps', side_effect=serialize):
+                with self.assertRaises(OSError):
+                    render(png,receipt,title='Local',subtitle='',width=640,height=360)
+            self.assertFalse(png.exists())
+            self.assertFalse(receipt.exists())
+
+    def test_concurrent_receipt_is_preserved_without_orphaned_output(self):
+        import os
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as work:
+            png, receipt = Path(work)/'image.png', Path(work)/'receipt.json'
+            link = os.link
+
+            def publish(source, destination):
+                if destination == receipt:
+                    receipt.write_text('prior receipt', encoding='utf-8')
+                return link(source, destination)
+
+            with patch('demo.os.link', side_effect=publish):
+                with self.assertRaises(FileExistsError):
+                    render(png,receipt,title='Local',subtitle='',width=640,height=360)
+            self.assertFalse(png.exists())
+            self.assertEqual(receipt.read_text(), 'prior receipt')
+            self.assertEqual(list(Path(work).iterdir()), [receipt])
+
     def test_oversized_brand_claim_fails_closed_without_clipping(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
