@@ -2,6 +2,9 @@ name: MakeImage local render proof
 on:
   push:
     paths:
+      - 'LAUNCH-TRUTH.md'
+      - 'README.md'
+      - 'wrangler.jsonc'
       - 'demo.py'
       - 'export_makevideo.py'
       - 'requirements.txt'
@@ -18,6 +21,9 @@ on:
       - '.github/workflows/demo-checks.yml'
   pull_request:
     paths:
+      - 'LAUNCH-TRUTH.md'
+      - 'README.md'
+      - 'wrangler.jsonc'
       - 'demo.py'
       - 'export_makevideo.py'
       - 'requirements.txt'
