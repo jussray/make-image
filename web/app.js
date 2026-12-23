@@ -145,13 +145,30 @@ export function mountStudio(doc) {
   let referenceSha256 = null;
   let lastExport = null;
   let importOrdinal = 0;
+  let referenceState = 'ready';
+  let referenceError = '';
+  let exportBusy = false;
+  const downloadButton = el('download');
+  const renderButton = el('render');
+  const clearReference = el('clear-reference');
+  const syncReferenceControls = () => {
+    downloadButton.disabled = exportBusy || referenceState !== 'ready';
+    renderButton.disabled = exportBusy || referenceState !== 'ready';
+    clearReference.disabled = exportBusy || !source.files?.length;
+    source.disabled = exportBusy;
+  };
   if (!ctx) {
     status.textContent = 'This browser cannot create a 2D canvas.';
+    el('render').disabled = true;
     el('download').disabled = true;
     return;
   }
   const setStatus = message => { status.textContent = message; };
   const refresh = () => {
+    if (referenceState !== 'ready') {
+      throw new Error(referenceState === 'pending' ? 'Checking the selected reference. Wait for validation.' :
+        referenceError + ' Clear it or choose a supported image before exporting.');
+    }
     const [width, height] = canvasSize(el('format').value);
     const title = safeText(el('title').value, 100);
     const subtitle = safeText(el('subtitle').value, 180);
@@ -172,9 +189,16 @@ export function mountStudio(doc) {
     if (!file) {
       reference = null;
       referenceSha256 = null;
+      referenceState = 'ready';
+      referenceError = '';
+      syncReferenceControls();
       try { refresh(); } catch (error) { setStatus(error.message); }
       return;
     }
+    referenceState = 'pending';
+    referenceError = '';
+    syncReferenceControls();
+    setStatus('Checking the selected reference. Previous preview is not this file.');
     try {
       validateReference(file);
       const next = await decodeReference(file);
@@ -182,10 +206,22 @@ export function mountStudio(doc) {
       if (ordinal !== importOrdinal) return;
       reference = next;
       referenceSha256 = digest;
-      refresh();
+      referenceState = 'ready';
+      syncReferenceControls();
+      try { refresh(); } catch (error) { setStatus('Preview blocked: ' + error.message); }
     } catch (error) {
-      if (ordinal === importOrdinal) setStatus('Reference rejected: ' + error.message);
+      if (ordinal !== importOrdinal) return;
+      reference = null;
+      referenceSha256 = null;
+      referenceState = 'rejected';
+      referenceError = 'Reference rejected: ' + error.message;
+      syncReferenceControls();
+      setStatus(referenceError + ' Clear it or select a supported image. Previous preview is not this file.');
     }
+  });
+  clearReference.addEventListener('click', () => {
+    source.value = '';
+    source.dispatchEvent(new Event('change'));
   });
   const tryRefresh = () => {
     try { refresh(); } catch (error) { setStatus('Preview blocked: ' + error.message); }
@@ -203,10 +239,11 @@ export function mountStudio(doc) {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   };
   const receiptButton = el('download-receipt');
-  el('download').addEventListener('click', async () => {
-    el('download').disabled = true;
+  downloadButton.addEventListener('click', async () => {
+    if (referenceState !== 'ready' || exportBusy) return;
+    exportBusy = true;
+    syncReferenceControls();
     receiptButton.disabled = true;
-    lastExport = null;
     try {
       refresh();
       const width = canvas.width, height = canvas.height, referenceDigest = referenceSha256;
@@ -220,7 +257,8 @@ export function mountStudio(doc) {
       setStatus('PNG saved locally. Save its matching JSON receipt for the MakeVideo handoff.');
     } catch (error) {
       setStatus('Save blocked: ' + error.message);
-    } finally { el('download').disabled = false; }
+      receiptButton.disabled = !lastExport;
+    } finally { exportBusy = false; syncReferenceControls(); }
   });
   receiptButton.addEventListener('click', () => {
     if (!lastExport) return;

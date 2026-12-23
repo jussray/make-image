@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-for (const viewport of [{width:1280,height:900},{width:390,height:844}]) {
+for (const viewport of [{width:1280,height:900},{width:390,height:844},{width:320,height:568}]) {
   test('local PNG and receipt handoff at '+viewport.width+'px',async ({page},info)=>{
     await page.setViewportSize(viewport);
     const external=[];
@@ -35,3 +35,27 @@ for (const viewport of [{width:1280,height:900},{width:390,height:844}]) {
     expect(external).toEqual([]);
   });
 }
+
+
+test('rejected reference never silently exports prior composite; clear explicitly recovers', async ({page},info)=>{
+  await page.goto('http://127.0.0.1:4173/');
+  await page.locator('#source').setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('not an image')});
+  await expect(page.locator('#status')).toContainText('Reference rejected');
+  await expect(page.locator('#download')).toBeDisabled();
+  await expect(page.locator('#render')).toBeDisabled();
+  await expect(page.locator('#clear-reference')).toBeEnabled();
+  await page.locator('#format').selectOption('1:1');
+  await expect(page.locator('#download')).toBeDisabled();
+  await page.locator('#clear-reference').click();
+  await expect(page.locator('#clear-reference')).toBeDisabled();
+  await expect(page.locator('#download')).toBeEnabled();
+  const [png]=await Promise.all([page.waitForEvent('download'),page.locator('#download').click()]);
+  await png.saveAs(info.outputPath('recovered.png'));
+  const [json]=await Promise.all([page.waitForEvent('download'),page.locator('#download-receipt').click()]);
+  await json.saveAs(info.outputPath('recovered.receipt.json'));
+  const receipt=JSON.parse(await readFile(info.outputPath('recovered.receipt.json'),'utf8'));
+  expect(receipt.reference).toBeNull();
+  expect(receipt.output.width).toBe(960);
+  expect(receipt.output.height).toBe(960);
+  expect(receipt.output.sha256).toBe(createHash('sha256').update(await readFile(info.outputPath('recovered.png'))).digest('hex'));
+});
