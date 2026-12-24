@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 import re
 import sys
+import struct
+import zlib
 from datetime import datetime, timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
 from demo import sha256
@@ -31,6 +33,66 @@ class HandoffError(ValueError):
     """A source or output failed explicit validation."""
 
 
+def _validate_still_png(data: bytes) -> None:
+    """Verify bounded PNG chunk framing/CRC and the critical chunk sequence."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise HandoffError("Invalid PNG signature.")
+    offset, seen_header, seen_palette, seen_data, data_closed, seen_end = 8, False, False, False, False, False
+    depth = color = palette_entries = 0
+    seen_transparency = False
+    allowed_depths = {0:(1,2,4,8,16), 2:(8,16), 3:(1,2,4,8), 4:(8,16), 6:(8,16)}
+    while offset + 12 <= len(data):
+        length = struct.unpack_from(">I", data, offset)[0]
+        kind = data[offset+4:offset+8]
+        end = offset+length+12
+        if end > len(data) or not re.fullmatch(rb"[A-Za-z]{4}", kind) or not 65 <= kind[2] <= 90:
+            raise HandoffError("Malformed PNG chunk.")
+        payload = data[offset+8:end-4]
+        observed = struct.unpack_from(">I", data, end-4)[0]
+        if zlib.crc32(kind+payload) & 0xffffffff != observed:
+            raise HandoffError("PNG chunk CRC mismatch.")
+        if kind in (b"acTL",b"fcTL",b"fdAT"):
+            raise HandoffError("Expected a single still PNG, not animated PNG.")
+        if not seen_header and kind != b"IHDR":
+            raise HandoffError("IHDR must be the first PNG chunk.")
+        if kind == b"IHDR":
+            if seen_header or length != 13:
+                raise HandoffError("Duplicate or malformed PNG IHDR.")
+            width,height,depth,color,compression,filtering,interlace = struct.unpack(">IIBBBBB",payload)
+            if not (0 < width <= 8192 and 0 < height <= 8192 and width*height <= 20_000_000
+                    and depth in allowed_depths.get(color,()) and compression == filtering == 0 and interlace in (0,1)):
+                raise HandoffError("Unsupported PNG IHDR.")
+            seen_header=True
+        elif kind == b"PLTE":
+            if (seen_palette or seen_data or seen_transparency or color in (0,4) or not 0 < length <= 768 or length % 3
+                    or color == 3 and length//3 > 2**depth):
+                raise HandoffError("Invalid PNG PLTE ordering or size.")
+            seen_palette=True
+            palette_entries=length//3
+        elif kind == b"tRNS":
+            if (seen_transparency or seen_data or color in (4,6)
+                or color == 0 and length != 2 or color == 2 and length != 6
+                or color == 3 and (not seen_palette or not 0 < length <= palette_entries)):
+                raise HandoffError("Invalid PNG transparency chunk.")
+            seen_transparency=True
+        elif kind == b"IDAT":
+            if data_closed or color == 3 and not seen_palette:
+                raise HandoffError("Invalid PNG IDAT ordering.")
+            seen_data=True
+        elif kind == b"IEND":
+            if length or not seen_data or end != len(data):
+                raise HandoffError("Invalid PNG end or trailing bytes.")
+            seen_end=True
+            break
+        elif 65 <= kind[0] <= 90:
+            raise HandoffError("Unknown critical PNG chunk.")
+        if seen_data and kind != b"IDAT":
+            data_closed=True
+        offset=end
+    if not seen_header or not seen_data or not seen_end:
+        raise HandoffError("Incomplete PNG chunk structure.")
+
+
 def _receipt(path: Path) -> dict:
     if not path.is_file() or not 0 < path.stat().st_size <= MAX_RECEIPT_BYTES:
         raise HandoffError("MakeImage receipt must be a local JSON file <= 64 KiB.")
@@ -45,14 +107,30 @@ def _receipt(path: Path) -> dict:
     output = value.get("output")
     if not isinstance(output, dict) or output.get("format") != "PNG":
         raise HandoffError("MakeImage receipt must identify PNG output.")
+    if (type(output.get("width")) is not int or type(output.get("height")) is not int
+            or not 0 < output["width"] <= 8192 or not 0 < output["height"] <= 8192
+            or output["width"] * output["height"] > 20_000_000):
+        raise HandoffError("MakeImage receipt has invalid PNG dimensions.")
     digest = output.get("sha256")
     if not isinstance(digest, str) or not SHA_RE.fullmatch(digest):
         raise HandoffError("MakeImage receipt is missing a valid SHA-256 digest.")
     fingerprint = value.get("continuity_fingerprint")
     if not isinstance(fingerprint, str) or not SHA_RE.fullmatch(fingerprint):
         raise HandoffError("MakeImage receipt lacks a valid continuity fingerprint.")
-    if not isinstance(value.get("continuity_cookie"), dict) or value["continuity_cookie"].get("publish_authority") is not False:
-        raise HandoffError("MakeImage receipt must not claim publishing authority.")
+    cookie = value.get("continuity_cookie")
+    if (not isinstance(cookie, dict) or cookie.get("publish_authority") is not False
+            or cookie.get("release_authority", False) is not False
+            or output.get("ai_inference_verified", False) is not False):
+        raise HandoffError("MakeImage receipt must not claim release, publishing, or AI inference authority.")
+    if "parent" in cookie and cookie["parent"] != fingerprint[:16]:
+        raise HandoffError("MakeImage continuity reference differs from its fingerprint.")
+    if output.get("full_decode", True) is not True:
+        raise HandoffError("MakeImage receipt explicitly reports incomplete decode.")
+    if "pixel_sha256" in output and (not isinstance(output["pixel_sha256"], str)
+            or not SHA_RE.fullmatch(output["pixel_sha256"]) or output.get("full_decode") is not True):
+        raise HandoffError("MakeImage receipt has invalid decoded pixel proof.")
+    if "bytes" in output and (type(output["bytes"]) is not int or output["bytes"] <= 0):
+        raise HandoffError("MakeImage receipt has invalid byte count.")
     return value
 
 
@@ -78,13 +156,20 @@ def export_storyboard(image: Path, receipt: Path, output: Path, *,
     image_bytes = image.read_bytes()
     if len(image_bytes) > MAX_IMAGE_BYTES or hashlib.sha256(image_bytes).hexdigest() != proof["output"]["sha256"]:
         raise HandoffError("Image bytes do not match the MakeImage receipt.")
+    if "bytes" in proof["output"] and proof["output"]["bytes"] != len(image_bytes):
+        raise HandoffError("PNG byte count differs from the receipt.")
+    _validate_still_png(image_bytes)
     try:
         with Image.open(BytesIO(image_bytes)) as opened:
             if opened.format != "PNG" or opened.width * opened.height > 20_000_000:
                 raise HandoffError("Expected a PNG with at most 20 megapixels.")
+            if getattr(opened, "n_frames", 1) != 1 or getattr(opened, "is_animated", False):
+                raise HandoffError("Expected a single still PNG, not animated PNG.")
             if opened.size != (proof["output"].get("width"), proof["output"].get("height")):
                 raise HandoffError("PNG dimensions differ from the receipt.")
             opened.load()
+            if opened.convert("RGBA").getchannel("A").getextrema() != (255,255):
+                raise HandoffError("Decoded pixels must be opaque.")
             rgb = opened.convert("RGB")
             pixel_pin = proof["output"].get("pixel_sha256")
             if pixel_pin is not None and pixel_pin != hashlib.sha256(rgb.tobytes()).hexdigest():
@@ -111,7 +196,8 @@ def export_storyboard(image: Path, receipt: Path, output: Path, *,
     fingerprint = proof["continuity_fingerprint"]
     continuity = (
         f"Source: MakeImage local PNG composite; original SHA-256 {digest}; "
-        f"continuity {fingerprint}. File bytes matched receipt; not an "
+        f"continuity {fingerprint}. File bytes matched receipt; "
+        f"{'Decoded pixel digest matched' if pixel_pin is not None else 'Legacy byte-only receipt; decoded pixels not pinned'}. Not an "
         "authenticated producer, AI generation, rights grant, or publish approval."
     )
     project = {
