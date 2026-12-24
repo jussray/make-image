@@ -1,11 +1,14 @@
 """Regression coverage for MakeImage -> MakeVideo local-only asset handoff."""
 import json
+from PIL import Image
+import struct
+import zlib
 from pathlib import Path
 import tempfile
 import unittest
 
 from demo import render, sha256
-from export_makevideo import HandoffError, export_storyboard
+from export_makevideo import HandoffError, export_storyboard, _validate_still_png
 
 
 class MakeVideoHandoffTests(unittest.TestCase):
@@ -49,6 +52,105 @@ class MakeVideoHandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(HandoffError, "unverified"):
             export_storyboard(self.image, self.receipt, self.out)
         self.assertFalse(self.out.exists())
+
+    def test_rejects_conflicting_authority_and_inference_claims(self):
+        original = json.loads(self.receipt.read_text())
+        for group, key, value in (("continuity_cookie","release_authority",True),
+                                 ("output","ai_inference_verified",True),
+                                 ("output","full_decode",False),
+                                 ("continuity_cookie","parent","incorrect")):
+            proof = json.loads(json.dumps(original))
+            proof[group][key] = value
+            self.receipt.write_text(json.dumps(proof))
+            with self.subTest(key=key):
+                with self.assertRaises(HandoffError):
+                    export_storyboard(self.image,self.receipt,self.out)
+                self.assertFalse(self.out.exists())
+
+    def test_rejects_wrong_declared_byte_count(self):
+        receipt = json.loads(self.receipt.read_text())
+        receipt["output"]["bytes"] += 1
+        self.receipt.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(HandoffError, "byte count"):
+            export_storyboard(self.image,self.receipt,self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_rejects_real_animated_png_even_with_matching_byte_digest(self):
+        animated = self.root / "animated.png"
+        Image.new("RGB",(640,360),"red").save(animated,save_all=True,
+            append_images=[Image.new("RGB",(640,360),"blue")],duration=100,loop=0)
+        receipt=json.loads(self.receipt.read_text())
+        receipt["output"]["bytes"]=animated.stat().st_size
+        receipt["output"]["sha256"]=sha256(animated)
+        self.receipt.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(HandoffError,"single still PNG"):
+            export_storyboard(animated,self.receipt,self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_legacy_receipt_is_explicitly_byte_only(self):
+        receipt=json.loads(self.receipt.read_text())
+        for key in ("bytes","pixel_sha256","full_decode","ai_inference_verified"):
+            receipt["output"].pop(key)
+        receipt["continuity_cookie"]={"publish_authority":False}
+        self.receipt.write_text(json.dumps(receipt))
+        result=export_storyboard(self.image,self.receipt,self.out)
+        self.assertFalse(result["publication_authorized"])
+        self.assertIn("Legacy byte-only receipt",json.loads(self.out.read_text())["shots"][0]["continuity"])
+
+    def test_strict_png_chunk_sequence_and_crc(self):
+        def chunk(kind,body=b""):
+            return struct.pack(">I",len(body))+kind+body+struct.pack(">I",zlib.crc32(kind+body)&0xffffffff)
+        signature=b"\x89PNG\r\n\x1a\n"
+        header=struct.pack(">IIBBBBB",1,1,8,2,0,0,0)
+        data=zlib.compress(b"\0\xff\0\0")
+        def png(*chunks):return signature+b"".join(chunks)
+        valid=png(chunk(b"IHDR",header),chunk(b"IDAT",data),chunk(b"IEND"))
+        _validate_still_png(valid)
+        badcrc=bytearray(valid);badcrc[29]^=1
+        cases=[(bytes(badcrc),"CRC mismatch"),
+               (png(chunk(b"IHDR",header),chunk(b"IHDR",header),chunk(b"IDAT",data),chunk(b"IEND")),"Duplicate"),
+               (png(chunk(b"IHDR",header+b"\0"),chunk(b"IDAT",data),chunk(b"IEND")),"malformed PNG IHDR"),
+               (png(chunk(b"IHDR",header),chunk(b"ABCD"),chunk(b"IDAT",data),chunk(b"IEND")),"Unknown critical"),
+               (png(chunk(b"IHDR",header),chunk(b"IDAT",data[:2]),chunk(b"tEXt",b"x"),chunk(b"IDAT",data[2:]),chunk(b"IEND")),"IDAT ordering"),
+               (png(chunk(b"IHDR",header),chunk(b"IDAT",data),chunk(b"PLTE",b"\0\0\0"),chunk(b"IEND")),"PLTE ordering"),
+               (valid+b"\0","trailing bytes")]
+        for malformed,reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(HandoffError,reason):_validate_still_png(malformed)
+
+    def test_real_transparent_png_cannot_pass_even_legacy_byte_only(self):
+        image=self.root/"transparent.png"
+        Image.new("RGBA",(640,360),(255,0,0,0)).save(image)
+        receipt=json.loads(self.receipt.read_text())
+        for key in ("bytes","pixel_sha256","full_decode","ai_inference_verified"):
+            receipt["output"].pop(key)
+        receipt["output"]["sha256"]=sha256(image)
+        receipt["continuity_cookie"]={"publish_authority":False}
+        self.receipt.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(HandoffError,"opaque"):
+            export_storyboard(image,self.receipt,self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_one_pixel_dimensions_do_not_accept_boolean_float_or_string_values(self):
+        image=self.root/"one-pixel.png"
+        Image.new("RGB",(1,1),"red").save(image)
+        receipt=json.loads(self.receipt.read_text())
+        for key in ("bytes","pixel_sha256","full_decode","ai_inference_verified"):
+            receipt["output"].pop(key)
+        receipt["output"].update(sha256=sha256(image),width=1,height=1)
+        receipt["continuity_cookie"]={"publish_authority":False}
+        for axis in ("width","height"):
+            for bad in (True,1.0,"1"):
+                invalid=json.loads(json.dumps(receipt))
+                invalid["output"][axis]=bad
+                self.receipt.write_text(json.dumps(invalid))
+                with self.subTest(axis=axis,bad=bad):
+                    with self.assertRaisesRegex(HandoffError,"invalid PNG dimensions"):
+                        export_storyboard(image,self.receipt,self.out)
+                    self.assertFalse(self.out.exists())
+        self.receipt.write_text(json.dumps(receipt))
+        result=export_storyboard(image,self.receipt,self.out)
+        self.assertFalse(result["publication_authorized"])
 
     def test_never_overwrites_existing_file_or_inputs(self):
         self.out.write_text("keep this", encoding="utf-8")
