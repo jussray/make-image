@@ -32,7 +32,7 @@ button,input,select{font:inherit}a{color:inherit;text-decoration:none}button{cur
 .brand{display:flex;align-items:center;gap:12px;font-weight:900;font-size:19px;letter-spacing:.04em;line-height:1.06}
 .brand small{display:block;font-size:9px;letter-spacing:.27em;color:#aaa0c8;margin-top:6px}.mark{font-size:35px;color:#ad86ff}.light{font-weight:300;color:#d9c2ff}.privacy{font-size:12px;color:#a5d5c7}
 main{padding-bottom:40px}
-.hero{max-width:850px;padding:56px 0 37px}.hero h1{font-size:clamp(36px,6vw,72px);letter-spacing:-.057em;line-height:1.08;margin:14px 0 20px}.hero em{font-style:normal;background:linear-gradient(100deg,#e4ceff,#9f75ec);-webkit-background-clip:text;background-clip:text;color:transparent}.hero>p:last-child{color:#cbc2d8;max-width:660px;font-size:16px;line-height:1.65}
+.hero{max-width:850px;padding:56px 0 37px}.hero h1{font-size:clamp(36px,6vw,72px);letter-spacing:-.057em;line-height:1.08;margin:14px 0 20px}.hero em{font-style:normal;background:linear-gradient(100deg,#e4ceff,#9f75ec);-webkit-background-clip:text;background-clip:text;color:transparent}.hero-copy{color:#cbc2d8;max-width:660px;font-size:16px;line-height:1.65}
 .eyebrow{font-size:11px;font-weight:800;letter-spacing:.24em;color:#b99aff}
 .grid{display:grid;grid-template-columns:minmax(290px,410px) minmax(0,1fr);gap:22px;align-items:start}
 .card{background:linear-gradient(155deg,rgba(39,26,69,.86),rgba(18,15,39,.94));border:1px solid #534069;border-radius:24px;padding:25px;box-shadow:0 22px 62px rgba(0,0,0,.24)}
@@ -52,3 +52,14 @@ footer{border-top:1px solid #35274a;padding:25px 0 36px;color:#aea4c2;font-size:
 
 /* Preserve the studio layout and prevent narrow-screen controls from forcing page overflow. */
 .grid>*{min-width:0}.field input,.field select,.button{min-width:0;max-width:100%}.button:disabled{cursor:not-allowed;opacity:.6}.previewhead{flex-wrap:wrap}
+
+/* Real local-studio entrance; the scrapbook image reference is retained separately
+   until a clean approved art-only asset is available. No provider or account claims. */
+.welcome-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:24px 0 22px}
+.welcome-primary{display:inline-flex;align-items:center;justify-content:center;gap:24px;color:#160921;background:linear-gradient(100deg,#ff9bd8,#c7abff 53%,#75dfff);border:1px solid #fbe3ff70;box-shadow:0 0 28px #dc85e84d;font-size:16px}
+.welcome-note{font-size:12px;color:#dcd0ee}
+.welcome-capabilities{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.welcome-capabilities li{display:grid;gap:4px;padding:13px;border:1px solid #b38be550;border-radius:14px;background:linear-gradient(145deg,#49327270,#1e173caa);backdrop-filter:blur(12px)}
+.welcome-capabilities strong{font-size:13px;color:#fff1fc}.welcome-capabilities span{font-size:12px;line-height:1.4;color:#d5c9e9}
+#studio{scroll-margin-block-start:14px}#studio:focus-visible{outline:3px solid #c4abff;outline-offset:4px;border-radius:24px}
+@media(max-width:520px){.welcome-actions{gap:9px;margin:18px 0 15px}.welcome-primary{min-width:170px}.welcome-capabilities{grid-template-columns:repeat(2,minmax(0,1fr))}.welcome-capabilities li{padding:10px}}
