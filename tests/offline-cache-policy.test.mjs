@@ -36,6 +36,8 @@ test('offline worker never intercepts query, unknown API, authorization or non-G
   vm.runInContext(source,context);
   for(const req of [
     {url:'https://example.test/app.js?private=1',method:'GET'},
+    {url:'https://example.test/?private=1#studio',method:'GET',mode:'navigate'},
+    {url:'https://example.test/api/private#studio',method:'GET',mode:'navigate'},
     {url:'https://example.test/api/private',method:'GET'},
     {url:'https://other.example/app.js',method:'GET'},
     {url,method:'POST'},
@@ -43,4 +45,23 @@ test('offline worker never intercepts query, unknown API, authorization or non-G
   ]) {
     handlers.get('fetch')({request:{headers:new Headers(),...req},respondWith(){assert.fail('request must bypass offline worker')}});
   }
+});
+
+test('editor root fragment navigation uses exact root shell, not a query, other route or auth',async()=>{
+  const handlers=new Map(),root='https://example.test/';
+  const response={status:200,type:'basic',redirected:false,url:root,headers:new Headers({'content-type':'text/javascript'}),
+    clone:()=>({arrayBuffer:async()=>Uint8Array.from(bytes).buffer})};
+  const context=vm.createContext({
+    self:{registration:{scope:root},addEventListener(name,handler){handlers.set(name,handler)}},
+    URL,crypto:webcrypto,Uint8Array,caches:{async match(key){assert.equal(key,root);return response}},
+  });
+  vm.runInContext(source,context);
+  let body;
+  handlers.get('fetch')({request:{url:root+'#studio',method:'GET',mode:'navigate',headers:new Headers()},respondWith(value){body=value}});
+  assert.equal(await body,response);
+  for(const request of [
+    {url:root+'?private=1#studio',headers:new Headers()},
+    {url:root+'api/private#studio',headers:new Headers()},
+    {url:root+'#studio',headers:new Headers({authorization:'fixture'})},
+  ]) handlers.get('fetch')({request:{method:'GET',mode:'navigate',...request},respondWith(){assert.fail('query, another route and authorization must bypass offline cache')}});
 });

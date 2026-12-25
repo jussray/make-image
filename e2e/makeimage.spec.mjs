@@ -111,13 +111,19 @@ for (const viewport of [{width:1280,height:900},{width:390,height:844}]) {
     const reference=info.outputPath('local-reference.png');
     await firstPng.saveAs(reference);
     await page.getByLabel('Headline').fill('Unsaved draft not retained');
+    await page.getByRole('link',{name:'Start Creating'}).click();
+    await expect(page).toHaveURL(/#studio$/);
+    await page.bringToFront();
     await context.setOffline(true);
     try {
       const response=await page.reload({waitUntil:'load'});
       expect(response?.fromServiceWorker()).toBe(true);
+      await expect(page).toHaveURL(/#studio$/);
       expect(await page.evaluate(()=>navigator.onLine)).toBe(false);
       await expect(page.locator('#offline-status')).toContainText('Offline editor ready',{timeout:15000});
       await expect(page.getByLabel('Headline')).not.toHaveValue('Unsaved draft not retained');
+      const root=await page.goto(origin+'/',{waitUntil:'load'});
+      expect(root?.fromServiceWorker()).toBe(true);
       await page.getByRole('link',{name:'Start Creating'}).click();
       await page.getByLabel('Headline').fill('Created offline');
       await page.locator('#source').setInputFiles(reference);

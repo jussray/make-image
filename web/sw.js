@@ -54,7 +54,13 @@ self.addEventListener('install', event => event.waitUntil(populate()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', event => {
   if (!validBuild || retired || event.request.method !== 'GET' || event.request.headers.has('authorization')) return;
-  const requested = event.request.url;
+  const requestURL = new URL(event.request.url);
+  const rootURL = new URL(address(''));
+  // A same-document editor anchor may appear on a navigation reload. It is
+  // not another HTTP resource. Never normalize a query or another path.
+  if (event.request.mode === 'navigate' && requestURL.origin === rootURL.origin
+    && requestURL.pathname === rootURL.pathname && !requestURL.search) requestURL.hash = '';
+  const requested = requestURL.href;
   const key = requested === address('index.html') ? address('') : requested;
   if (!allowed.has(key)) return;
   event.respondWith((async () => {
