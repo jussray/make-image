@@ -11,6 +11,13 @@ for (const viewport of [{width:1280,height:900},{width:390,height:844},{width:32
     page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:4173/')) external.push(r.url());});
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto('http://127.0.0.1:4173/');
+    const start = page.getByRole('link', { name: 'Start Creating' });
+    await expect(start).toBeInViewport();
+    await start.focus();
+    await start.press('Enter');
+    await expect(page).toHaveURL(/#studio$/);
+    await expect(page.getByLabel('Headline')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save verified PNG' })).toBeEnabled();
     await expect(page.locator('#download-receipt')).toBeDisabled();
     await page.locator('#format').selectOption('9:16');
     const [png]=await Promise.all([page.waitForEvent('download'),page.locator('#download').click()]);
