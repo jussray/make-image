@@ -17,6 +17,7 @@
   </script>
   <link rel="stylesheet" href="./styles.css" />
   <script src="./app.js" type="module"></script>
+  <script src="./offline.js" type="module"></script>
 </head>
 <body>
   <div class="shell">
@@ -66,6 +67,15 @@
         </section>
       </div>
       <section class="how"><h2>Production workflow</h2><p>Design here → save the verified local PNG → save its matching JSON receipt → import the pair into MakeVideo's proof handoff when available. The separate Python compositor and storyboard exporter also support the same receipt format.</p></section>
+      <section class="how" aria-labelledby="offline-heading">
+        <h2 id="offline-heading">Create without a connection</h2>
+        <p>Download only the public editor files to this browser while online. Then revisit MakeImage offline to compose and export local PNGs and receipts. Your imported images and unsaved work are not stored by offline access.</p>
+        <div class="row">
+          <button id="offline-enable" class="button secondary" type="button" disabled>Enable offline editor</button>
+          <button id="offline-disable" class="button secondary" type="button" disabled>Remove offline copy</button>
+        </div>
+        <p id="offline-status" role="status" aria-live="polite">Offline availability has not been checked.</p>
+      </section>
     </main>
     <footer>Juss & Co. · MakeImage · Original creative work, reviewed before release</footer>
   </div>
